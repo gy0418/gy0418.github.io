@@ -3,8 +3,8 @@
 *{box-sizing:border-box}body{background:#f4f5f1;color:#183732;margin:0;font:15px/1.65 -apple-system,BlinkMacSystemFont,sans-serif}header{background:#123c36;color:white;padding:23px 5%;display:flex;gap:14px;align-items:center;flex-wrap:wrap}b{font-size:21px;letter-spacing:1px;margin-right:auto}input,button,textarea{font:inherit;border-radius:6px;border:1px solid #ccd7ce;padding:9px 13px;background:white;color:inherit}header input{color:#173d39;width:160px}button{cursor:pointer;font-weight:550}button:hover{border-color:#11856c}button:disabled{opacity:.5}header button{background:#e0edbd;color:#193630;border:0}main{max-width:1200px;margin:32px auto;padding:0 4%}nav{display:flex;gap:10px;flex-wrap:wrap;margin:24px 0}nav button{background:transparent;border-color:transparent}.on,.primary{background:#146454;color:white}section,details{background:white;border:1px solid #dee4da;padding:22px 26px;border-radius:12px;margin-bottom:14px}h2,h3{margin:0 0 10px}small,p{color:#617570}small{display:block}summary{cursor:pointer;font-weight:600}textarea{width:100%;resize:vertical;min-height:85px;margin-top:5px}label{display:block;margin:14px 0;font-weight:500}label input{width:100%;font-weight:400}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:10px;border-bottom:1px solid #e2e8de;text-align:right}td:first-child,th:first-child{text-align:left}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}#status{color:#885021;background:#fff5db;padding:10px 16px;border-radius:7px}strong{font-size:25px;display:block}article{overflow:auto}.good{background:#e3efdb}footer{margin:30px 0;color:#637975;font-size:13px}
 header a{color:#edffdf;text-decoration:none;padding:9px}header a:hover{text-decoration:underline}#status{background:#e1ecdf;color:#275747}#help{margin-top:15px;padding:12px 20px;font-size:14px}button{margin-bottom:4px}textarea{font-weight:400} @media(max-width:680px){header b{width:100%}section,details{padding:15px}main{padding:0 3%}nav{gap:0}nav button{font-size:14px;padding:8px}td,th{padding:6px}}
 </style>
-<header><b>媛 / 投研工作台</b><input id=code value="301428.SZ" aria-label=RIC><button id=change>切换标的</button><button id=importRaw>导入 LSEG 快照</button><a href="http://127.0.0.1:18672/" target="_blank" rel="noopener noreferrer">打开本机 MCP ↗</a></header>
-<main><div id=status></div><details id=help><summary>如何获取 LSEG 数据和导出 Word？</summary><p>已在 Mac 安装本地服务后，登录 Workspace，点右上角「打开本机 MCP」。在新页面取数并备份研究底稿。回到这里，切换到相同 RIC，点「导入 LSEG 快照」选择该 JSON，保留当前笔记。也支持独立取数生成的快照。</p><p>编辑完成后，备份研究底稿，在本机页面选择同一 RIC 并恢复底稿，即可导出 Word。恢复会覆盖该标的已有笔记，请先备份。两端不会自动同步。</p></details><nav id=nav></nav><article id=body></article>
+<header><b>媛 / 投研工作台</b><input id=code placeholder="企业名称、A 股代码或 RIC" aria-label="搜索企业" style="width:min(280px,100%)"><button id=search>搜索并取数</button><button id=change>打开底稿</button><a href="http://127.0.0.1:18672/pair" rel="noreferrer">配对本机 ↗</a></header>
+<main><div id=notice role=status style="margin-bottom:12px;color:#126352"></div><div id=matches style="display:grid;gap:6px;margin-bottom:12px"></div><div id=status></div><details id=help><summary>首次连接与数据导入</summary><p>在 Mac 安装 V2 服务并登录 Workspace。点击「配对本机」后确认授权，浏览器如提示本地网络访问，请允许。搜索世纪恒通、301428 或完整 RIC 可直接取数。其他公司名由 LSEG 检索，匹配多项时点击证券即可。</p><p>取数会更新该标的快照并保留笔记。未安装服务时可输入 RIC 打开底稿、导入快照和导出 JSON。仅在可信设备使用。</p><button id=importRaw>导入 LSEG 快照</button></details><nav id=nav></nav><article id=body></article>
 <footer>本页不上传底稿。本站同域页面共享浏览器存储，请勿导入敏感或受限数据。切换设备或清理缓存前请备份。<br><input type=file id=rawFile hidden accept=".json"> <button id=save>备份研究底稿</button> <button id=restore>恢复底稿</button><input id=file type=file hidden accept=".json"> <button id=word class=primary>导出投委会草稿</button></footer></main>
 <script>
 const $=id=>document.getElementById(id), esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -76,7 +76,65 @@ function draw(){
 let busy=false
 $('nav').onclick=e=>{if(e.target.dataset.tab){page=+e.target.dataset.tab;draw()}}
 $('body').oninput=e=>{d.f[e.target.dataset.k]=e.target.value;persist();recalc()}
-$('change').onclick=select
+const host='http://127.0.0.1:18672'
+let key='',pair=location.hash.match(/^#pair=([\w-]{43})$/)
+if(pair)history.replaceState(null,'',location.pathname)
+try{key=pair?.[1]||localStorage.getItem('desk-v2-auth')||'';if(pair)localStorage.setItem('desk-v2-auth',key)}catch{key=pair?.[1]||''}
+function info(msg){$('notice').textContent=msg}
+info(key?'已保存配对信息 · 搜索时连接本机':'首次使用请先配对本机。未配对时可打开已有底稿。')
+async function request(path,data){
+ let response
+ try{response=await fetch(host+path,{method:'POST',credentials:'omit',redirect:'error',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify(data),signal:AbortSignal.timeout(250000)})}catch{throw Error('无法连接 Mac。请确认已安装 V2、允许浏览器访问本地网络，并检查本机服务。')}
+ if(response.status===403){key='';throw Error('授权已失效，请重新配对本机。')}
+ if(!response.ok)throw Error(response.status===409?'正在取数，请稍后重试。':path==='/lookup'?'企业检索失败。请确认 Workspace 登录或直接输入 RIC。':'本机请求失败，请检查 Workspace 和 MCP。')
+ return response
+}
+function resolveCode(q){
+ let v=q.toUpperCase().replace(/\s+/g,'')
+ if(['世纪恒通','世纪恒通科技股份有限公司','世纪亨通'].includes(v))return '301428.SZ'
+ if(/^6\d{5}$/.test(v))return v+'.SS'
+ if(/^[03]\d{5}$/.test(v))return v+'.SZ'
+ if(/^\d{6}\.SH$/.test(v))return v.slice(0,6)+'.SS'
+ if(/^[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/.test(q))return /^\d+\./.test(v)?v:q
+ return ''
+}
+async function search(q,chosen=false){
+ if(busy||!q)return
+ busy=true
+ let controls=['search','change','importRaw','restore','code']
+ controls.forEach(id=>$(id).disabled=true)
+ $('matches').replaceChildren()
+ try{
+ let id=chosen?q:resolveCode(q)
+ if(!key){if(id){$('code').value=id;select()}throw Error('尚未配对。请点击「配对本机」，授权后再搜索。')}
+ if(!id){
+ info('正在查找企业…')
+ let matches=Object.entries(await(await request('/lookup',{query:q})).json())
+ if(!matches.length)throw Error('没有找到匹配企业，试试英文公司名或完整 RIC。')
+ if(matches.length>1){
+ info('请选择证券和交易市场，点击后自动取数。')
+ for(let [sym,name] of matches){let b=document.createElement('button');b.textContent=sym+' · '+name;b.onclick=()=>search(sym,true);$('matches').append(b)}
+ return}
+ id=matches[0][0]
+ }
+ if(!/^[A-Za-z0-9._-]{1,40}$/.test(id))throw Error('证券代码无效')
+ $('code').value=id;select()
+ info('正在通过本机 MCP 获取 '+id+' 的财务、行情、股权与新闻…')
+ let raw=await(await request('/pull',{ric:id})).json()
+ if(raw.health_check?.result?.error)throw Error(raw.health_check.result.detail||raw.health_check.result.error)
+ let row=raw.company_profile?.result?.data?.[0],name=row?.['Company Common Name']
+ if(!Object.values(raw).some(v=>v.result?.data?.some(x=>x.Instrument===id&&Object.entries(x).some(([k,a])=>k!=='Instrument'&&a!=null))))throw Error('未获得该证券的有效数据。请核对 RIC 与权限。')
+ if(row?.Instrument&&row.Instrument!==id)throw Error('证券身份不匹配，请重新选择。')
+ d.raw=raw;d.error='';if(name&&d.f[8]===ric)d.f[8]=name+' · '+ric
+ persist();page=0;draw()
+ let failed=Object.keys(raw).filter(k=>raw[k].result.error||k!=='health_check'&&!raw[k].result.data?.length)
+ info((name||id)+' · 取数完成'+(failed.length?'，缺失项目 '+failed.join('、'):''))
+ }catch(e){info(e.message)}finally{busy=false;controls.forEach(id=>$(id).disabled=false)}
+}
+$('search').onclick=()=>search($('code').value.trim())
+$('code').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('search').click()}
+$('change').onclick=()=>{let id=resolveCode($('code').value.trim());if(id)$('code').value=id;select()}
+
 function download(blob,name){let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=ric+'-'+name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
 $('importRaw').onclick=()=>$('rawFile').click()
 $('rawFile').onchange=async e=>{
@@ -92,8 +150,9 @@ $('restore').onclick=()=>$('file').click()
 $('file').onchange=async e=>{try{let x=JSON.parse(await e.target.files[0].text());if(x.ric!==ric||!x.f||!x.raw||!Object.values(x.f).every(v=>typeof v==='string'))throw Error();if(confirm('覆盖当前标的底稿？')){d=x;persist();draw()}}catch{alert('请核对文件格式与当前 RIC')}e.target.value=''}
 $('word').onclick=async()=>{
  let payload={...d.f,...derived(),ric,17:'研究草稿 · 待复核'}
+ if(key){try{download(await(await request('/memo',payload)).blob(),'IC.docx');return}catch(e){info(e.message+' 已改为导出 JSON。')}}
  download(new Blob([JSON.stringify(payload,null,2)]),'memo.json')
 }
-$('word').textContent='导出投委会字段 JSON'
-select()
+$('word').textContent=key?'导出 Word 草稿':'导出投委会字段 JSON'
+$('code').value='301428.SZ';select();$('code').value=''
 </script></html>
