@@ -33,6 +33,36 @@ function financial(){
  out+='<tr><td>'+name+'</td>'+['FY-2','FY-1','FY0'].map(p=>'<td>'+(source(p,rx)?.toLocaleString('zh-CN',{maximumFractionDigits:4})??'—')+'</td>').join('')+'</tr>'}
  return out+'</table><small>原始数值，币种与财年请对照原报表。横线表示未取到或未识别列名。季度数据单列在来源页。</small>'
 }
+function snapshotInputs(){
+ const q=d.raw.price_snapshot?.result?.data?.[0]||{},e=d.raw.estimates?.result?.data?.[0]||{}
+ function read(row,keys){for(let [k,v] of Object.entries(row)){if(keys.includes(k.toLowerCase().replace(/^tr\./,'').replace(/[^a-z]/g,''))&&v!=null&&String(v).trim()&&Number.isFinite(Number(v)))return Number(v)}return null}
+ const p=read(q,['trdprc','lastprice','last']),mu=read(e,['epsmean','earningspersharemean']),target=read(e,['pricetargetmean','targetpricemean'])
+ const pe=mu>0&&p>0?p/mu:null
+ let values={price:p,eps0:read(e,['epslow','earningspersharelow']),eps1:mu,eps2:read(e,['epshigh','earningspersharehigh'])}
+ if(pe)for(let i=0;i<3;i++)values['pe'+i]=String(+(pe*[0.9,1,1.1][i]).toFixed(6))
+ return {values,target,ccy:q.CURRENCY||'币种待核',date:q.TRADE_DATE||d.raw.price_snapshot?.time||'日期待核'}
+}
+function hydrate(){
+ let a=snapshotInputs(),prior=d.autoVal||{},next={}
+ for(let k of ['price','eps0','eps1','eps2','pe0','pe1','pe2']){
+ if(d.f[k]!=null&&d.f[k]!==prior[k]&&(String(d.f[k]).trim()||d.manualVal?.[k]))continue
+ if(a.values[k]==null)delete d.f[k]
+ else next[k]=d.f[k]=String(a.values[k])
+ }
+ d.autoVal=next
+}
+function assumptions(){
+ const a=snapshotInputs()
+ return 'LSEG 快照 '+a.date+' · '+a.ccy+'。EPS 取 FY1 预期低值、均值和高值。示例 PE 以快照成交价 ÷ FY1 EPS 均值为基准，悲观和乐观分别下调、上调 10%。沿用全部默认值时基准回报约为 0%。这组倍数仅用于敏感性测试，不代表机构预测。请核实每股收益与报价币种、股本口径一致。'
+}
+function valuationCards(){
+ let price=val('price')
+ return ['悲观','基准','乐观'].map((name,i)=>{
+ let e=val('eps'+i),m=val('pe'+i),t=e>0&&m>0?e*m:null
+ let why=e==null?'缺少 EPS':e<=0?'非正 EPS 不适用市盈率法':!(m>0)?'缺少有效 PE':!(price>0)?'缺少入场价':''
+ return '<div class=scenario>'+name+'情景'+(d.autoVal?.['pe'+i]!=null?' · 示例 PE':'')+'<strong>'+(t&&price>0?pct(t/price-1):'—')+'</strong>目标价　'+(t?t.toFixed(2):'—')+(why?'<div>'+why+'</div>':'')+'</div>'
+ }).join('')
+}
 function model(){
  let p=val('price'),e=[0,1,2].map(i=>val('eps'+i)),m=[0,1,2].map(i=>val('pe'+i))
  if(!(p>0&&[...e,...m].every(x=>x>0)&&e[0]<=e[1]&&e[1]<=e[2]&&m[0]<=m[1]&&m[1]<=m[2]))return {}
@@ -41,13 +71,15 @@ function model(){
  return r
 }
 function derived(){
- let r=model(),a=val('np'),b=val('ocf'),c=val('capex')
+ let r=model()
+ if(r[38]&&Object.keys(d.autoVal||{}).length)r[166]+=' '+assumptions()+' 自动字段：'+Object.keys(d.autoVal).join('、')+'。其他字段为手工输入。'
+ let a=val('np'),b=val('ocf'),c=val('capex')
  if(a!==null&&b!==null&&c!==null&&c>=0)r[154]=(d.f[154]||'')+' '+(d.f.period||'期间及币种待核')+'，净利润 '+a+'，经营现金净流量 '+b+'，现金资本开支 '+c+'，简化自由现金流 '+Number((b-c).toFixed(4))+'，经营现金流/净利润 '+(a>0?pct(b/a):'不适用')+'。'+(d.f.cashSource||'来源待核实')
  return r
 }
 function recalc(){
  let r=derived()
- if($('cases'))$('cases').innerHTML=['悲观','基准','乐观'].map((n,i)=>'<div class=scenario>'+n+'情景<strong>'+(r[183+i*5]||'—')+'</strong>目标价　'+(r[38]?(val('eps'+i)*val('pe'+i)).toFixed(2):'待填写')+'</div>').join('')
+ if($('cases'))$('cases').innerHTML=valuationCards()
  if($('calc'))$('calc').textContent=r[154]||'填写同一期间、同一币种的三项数据后计算。'
  if($('matrix'))$('matrix').innerHTML=r[38]?'<table><tr><th>EPS / PE</th>'+[179,180,181].map(i=>'<th>'+r[i]+'</th>').join('')+'</tr>'+[0,1,2].map(i=>'<tr>'+[0,1,2,3].map(j=>'<td class="'+(i===1&&j===2?'good':'')+'">'+r[182+i*4+j]+'</td>').join('')+'</tr>').join('')+'</table>':'请输入正数，按悲观、基准、乐观顺序递增。亏损企业请在备忘录中手填其他估值方法。'
 }
@@ -85,6 +117,7 @@ document.addEventListener('click',e=>{
 })
 
 function draw(){
+ hydrate()
  let homeContent=workspace()
  let entries=Object.entries(d.raw),r=model(),s=''
  $('status').textContent=ric+'　·　'+'网页版 · 数据保存在当前浏览器'+'　'+(d.error||'')+'　'+(entries.length?'已保存快照 '+entries[0][1]?.time:'没有取数记录')
@@ -101,7 +134,7 @@ function draw(){
  s+='<section>'+field(139,'业绩更新日志','日期、实际值、发布前预期、偏差原因、原判断是否改变')+field(245,'提交投委会前仍需解决的问题')+'</section>'
  }
  if(page===2)s='<section><h2>利润与现金流</h2>'+financial()+field('period','报告期、币种与单位','例：2025 年度，人民币万元',true)+'<div class=grid>'+field('np','净利润','',true)+field('ocf','经营现金净流量','',true)+field('capex','现金资本开支','支出填正数',true)+'</div>'+field('cashSource','原始出处与页码','合并现金流量表及附注',true)+'<p id=calc></p></section><section><h2>资金去向核查</h2>'+field(154,'历史财务分析','解释利润与现金流差异，核对营运资本和非经常损益')+field(160,'其他付款、受限资金与流动性','按收款方、用途、关联关系拆分，无法核实的部分列入尽调')+field(146,'项目经济性','合同额 → 履约验收 → 确认收入 → 回款，扣除采购、履约和维护成本')+field(158,'预测依据','拆解销量、价格、毛利率、账期与现金需求')+'</section>'
- if(page===3)s='<section><h2>12 个月股价回报</h2><p>适用于盈利企业。每股收益与入场价须同币种。目标价 = EPS × 目标市盈率。回报未计股息、税费。</p>'+field('price','入场价','每股',true)+'<div class=grid>'+['悲观','基准','乐观'].map((x,i)=>'<div><h3>'+x+'</h3>'+field('eps'+i,'预测 EPS','',true)+field('pe'+i,'目标 PE','',true)+field('why'+i,'情景依据与来源')+'</div>').join('')+'</div><div id=matrix></div>'+field(168,'关键假设、可比依据与估值日')+field(195,'什么变化会改变结论？')+'</section>'
+ if(page===3)s='<section><h2>12 个月股价回报 · 情景试算</h2><p>'+esc(assumptions())+'</p><p>分析师平均目标价（单独列示）　'+esc(snapshotInputs().target??'快照未提供')+'</p><button id="resetVal">恢复快照与示例假设</button><p>适用于盈利企业。每股收益与入场价须同币种。目标价 = EPS × 目标市盈率。回报未计股息、税费。</p>'+field('price','入场价','每股',true)+'<div class=grid>'+['悲观','基准','乐观'].map((x,i)=>'<div><h3>'+x+'</h3>'+field('eps'+i,'FY1 EPS · '+['低值','均值','高值'][i],'',true)+field('pe'+i,'目标 PE','',true)+field('why'+i,'情景依据与来源')+'</div>').join('')+'</div><div id=matrix></div>'+field(168,'关键假设、可比依据与估值日')+field(195,'什么变化会改变结论？')+'</section>'
  if(page===4){
  let merged={...d.f,...derived()}
  s='<section><h2>Investment Committee Memo</h2><p>按原模板 13 节编排。已填写 '+Object.keys(slots).filter(k=>merged[k]?.trim()).length+' / '+Object.keys(slots).length+' 个位置。缺项标记为待核实。示意图改用文字说明，导出后需复核版式和来源。</p>'+field(29,'决策建议与成立条件','继续尽调、暂缓或其他判断，写明关键依据')+'</section>'
@@ -112,11 +145,12 @@ function draw(){
  if(page===3)s='<div class=grid id=cases></div>'+s
  if(page===4)s='<div class=doc><nav><h3>报告目录</h3>'+sections.map((n,i)=>'<button data-part="'+i+'">'+String(i+1).padStart(2,'0')+'　'+n+'</button>').join('')+'</nav><div class=paper><div class=eyebrow>GRACE / INVESTMENT COMMITTEE</div><h2>'+esc(d.f[8]||ric)+' · 投资备忘录</h2>'+s+'</div></div>'
  $('body').innerHTML=s;recalc()
+ if($('resetVal'))$('resetVal').onclick=()=>{if(confirm('替换本标的入场价、EPS 和 PE？笔记将保留。')){for(let k of ['price','eps0','eps1','eps2','pe0','pe1','pe2'])delete d.f[k];d.manualVal={};draw();persist()}}
  $('word').disabled=page===-1
 }
 let busy=false
 $('nav').onclick=e=>{if(e.target.dataset.tab){page=+e.target.dataset.tab;draw()}}
-$('body').oninput=e=>{d.f[e.target.dataset.k]=e.target.value;persist();recalc()}
+$('body').oninput=e=>{let k=e.target.dataset.k;if(/^(price|eps[012]|pe[012])$/.test(k)){delete d.autoVal[k];d.manualVal=d.manualVal||{};d.manualVal[k]=true}d.f[k]=e.target.value;persist();recalc()}
 const host='http://127.0.0.1:18672'
 let key='',pair=location.hash.match(/^#pair=([\w-]{43})$/)
 if(pair)history.replaceState(null,'',location.pathname)
@@ -180,7 +214,7 @@ async function search(q,chosen=false){
  throw Error(id+' 未返回可核实的证券数据。'+(errors.length?errors.join(' · '):'请核对是否为上市公司普通股。')+' 已保留旧底稿。')
  }
  d.raw=raw;d.error='';if(name&&d.f[8]===ric)d.f[8]=name+' · '+ric
- persist();page=0;draw()
+ hydrate();persist();page=0;draw()
  let failed=Object.keys(raw).filter(k=>raw[k].result.error||k!=='health_check'&&!raw[k].result.data?.length)
  const hasFY=['FY0','FY-1','FY-2'].some(k=>raw[k]?.result?.data?.some(x=>Object.entries(x).some(([f,n])=>f!=='Instrument'&&typeof n==='number')))
  info((name||id)+(hasFY?' · 取数完成':' · 未取得年度财务数字，已保留其他返回项')+(failed.length?'，缺失项目 '+failed.join('、'):''))
@@ -196,7 +230,7 @@ $('rawFile').onchange=async e=>{
  try{
  const x=JSON.parse(await e.target.files[0].text())
  if(busy||x.ric!==ric||!x.raw||!Object.values(x.raw).every(v=>v?.result&&typeof v.time==='string')||!Object.values(x.raw).some(v=>v.result.data?.length))throw Error()
- if(confirm('更新该标的的数据快照？保留现有研究笔记。')){d.raw=x.raw;d.error='已导入快照，请核对来源和时间。';persist();page=0;draw()}
+ if(confirm('更新该标的的数据快照？保留现有研究笔记。')){d.raw=x.raw;hydrate();d.error='已导入快照，请核对来源和时间。';persist();page=0;draw()}
  }catch{alert('请确认已选择相同 RIC 的快照，且没有正在执行的取数任务。')}
  e.target.value=''
 }
@@ -209,5 +243,5 @@ $('word').onclick=async()=>{
  download(new Blob([JSON.stringify(payload,null,2)]),'memo.json')
 }
 $('word').textContent=key?'导出 Word 草稿':'导出投委会字段 JSON'
-$('code').value='301428.SZ';select();$('code').value='';page=-1;draw()
+$('code').value=historyList()[0]?.ric||'301428.SZ';select();$('code').value='';page=-1;draw()
 </script></html>
