@@ -56,8 +56,9 @@ function draw(){
 
  if(page===0){
  s='<section><h2>研究标的</h2>'+field(8,'公司、RIC 与交易类型','填写公司名并保留 RIC',true)+financial()+'</section>'
- s+='<section><h2>数据底稿</h2><p>先核对公司身份和报告期，再将已复核的数据写入报告。新闻仅用于定位事件，优先核对交易所公告。</p>'+(!entries.length?'导入快照后可查看公司资料、行情、三年年报、最新季度、一致预期、股权与新闻。':'')+'</section>'
+ s+='<details><summary>数据底稿</summary><p>先核对公司身份和报告期，再将已复核的数据写入报告。新闻仅用于定位事件，优先核对交易所公告。</p>'+(!entries.length?'导入快照后可查看公司资料、行情、三年年报、最新季度、一致预期、股权与新闻。':'')
  for(let [k,v] of entries)s+='<details><summary>'+esc(k)+'　'+esc(v.result?.error||('记录 '+(v.result?.data?.length??'—')))+'</summary><pre>'+esc(JSON.stringify(v,null,2))+'</pre></details>'
+ s+='</details>'
  }
  if(page===1){
  s='<section><h2>市场可能低估了什么？</h2><p>每条假设都写出支持证据和能推翻它的事实，注明公告页码、日期和指标口径。</p>'+field(89,'来源索引','[S1] 公告名称、日期、页码或链接')+'</section>'
