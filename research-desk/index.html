@@ -132,10 +132,82 @@ function packet(){
 function signature(){
  let x=packet();return JSON.stringify([ric,Object.entries(x.sources).map(([k,v])=>[k,v.time]),x.scenarios])
 }
+function exhibits(){
+ const periods=['FY-2','FY-1','FY0'],series=rx=>periods.map(k=>source(k,rx)),rev=series(/^(revenue|totalrevenue|revenues)$/i),net=series(/^netincome(inclextrabeforedistributions)?$/i),fcf=series(/^freecashflow$/i),debt=series(/^totaldebt$/i),cash=series(/^cashandequivalents$/i)
+ const margin=net.map((x,i)=>x!=null&&rev[i]>0?100*x/rev[i]:null)
+ const fx=d.raw.FY0?.result?.currency||'原报表币种待核',stamp=String(d.raw.FY0?.time||d.raw['FY-1']?.time||'').slice(0,10)
+ let charts=[]
+ function add(slot,img,id,name,data,keys,desc,percent=false){
+ let rows=keys.map((k,i)=>[k,data[i]]).filter(a=>Number.isFinite(a[1]))
+ if(rows.length<2)return
+ let abs=Math.max(...rows.map(r=>Math.abs(r[1]))),scale=percent?1:abs>=1e8?1e8:abs>=1e4?1e4:1,unit=percent?'%':(scale===1e8?'亿':scale===1e4?'万':'原值')+'（'+fx+'）'
+ let num=charts.length+1
+ charts.push({slot,img,id,name,unit,rows:rows.map(([k,v])=>[k,v/scale]),caption:'图 '+num+'　'+name+'。'+desc+'　来源：LSEG Workspace · '+ric+' · '+stamp+' 快照。单位：'+unit+'。'})
+ }
+ add(94,3,8,'营业收入',rev,periods,'按财年列示，未拆分业务板块。')
+ add(108,4,9,'总债务与现金储备',[debt[2],cash[2]],['总债务','现金及等价物'],'FY0 期末账面金额，不代表可自由动用余额。')
+ add(117,5,10,'净利率',margin,periods,'按同年净利润除以营业收入计算，仅作公司历史对比。',true)
+ add(135,1,11,'年度净利润',net,periods,'按 LSEG 净利润口径列示。')
+ add(156,2,12,'自由现金流',fcf,periods,'取自 Free Cash Flow 字段，区别于经营活动现金流量净额。')
+ return charts
+}
+function plot(c,f){
+ c.width=1500;c.height=670;let g=c.getContext('2d');g.scale(2,2)
+ g.fillStyle='#fff';g.fillRect(0,0,750,335)
+ function label(v,x,y,size,color,weight=400,width=690){g.fillStyle=color;g.font=weight+' '+size+'px "PingFang SC","Microsoft YaHei",sans-serif';g.fillText(v,x,y,width)}
+ label(f.name,22,36,22,'#111',600)
+ label(ric+'    /    '+f.unit,22,66,15,'#666')
+ let vs=f.rows.map(r=>r[1]),lo=Math.min(0,...vs),hi=Math.max(0,...vs),span=hi-lo||1,origin=200-390*lo/span
+ g.fillStyle='#b8b8b8';g.fillRect(origin,88,1,230)
+ f.rows.forEach(([k,v],i)=>{let y=90+224*(i+.5)/vs.length,x=origin+390*v/span
+ label(k,22,y+6,16,'#333',400,134)
+ g.fillStyle=['#111','#888','#c4c4c4'][i];g.fillRect(Math.min(x,origin),y-21,Math.abs(x-origin),42)
+ g.textAlign=v<0?'right':'left';label(v.toLocaleString('zh-CN',{maximumFractionDigits:3})+(f.unit==='%'?'%':''),x+(v<0?-8:8),y+6,16,'#222',500,v<0?100:140);g.textAlign='left'})
+ return c
+}
+function figureHtml(f){return '<figure style="margin:26px 0"><canvas style="width:100%;height:auto" data-chart="'+f.slot+'" aria-label="'+esc(f.caption)+'"></canvas><figcaption style="font-size:13px;color:#536988">'+esc(f.caption)+'</figcaption></figure>'}
+async function illustrated(doc,figs){
+ if(!figs.length)return doc
+ const data=new Uint8Array(await doc.arrayBuffer()),view=new DataView(data.buffer),read=(i,n=4)=>n===2?view.getUint16(i,true):view.getUint32(i,true),enc=new TextEncoder(),dec=new TextDecoder()
+ let end=data.length-22;while(end>0&&read(end)!==0x06054b50)end--
+ if(!end)throw Error('Word 格式不符')
+ let pos=read(end+16),items=[],count=read(end+10,2)
+ for(let i=0;i<count;i++){
+ let len=read(pos+28,2),name=dec.decode(data.slice(pos+46,pos+46+len)),local=read(pos+42),start=local+30+read(local+26,2)+read(local+28,2)
+ let b=data.slice(start,start+read(pos+20)),method=read(pos+10,2)
+ if(method===8)b=new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())
+ else if(method!==0)throw Error('压缩方式不支持')
+ items.push({name,b});pos+=46+len+read(pos+30,2)+read(pos+32,2)
+ }
+ let body=items.find(x=>x.name==='word/document.xml'),xml=dec.decode(body.b)
+ for(let f of figs){
+ let image=items.find(x=>x.name==='word/media/image'+f.img+'.png'),c=plot(document.createElement('canvas'),f)
+ image.b=new Uint8Array(await (await new Promise(resolve=>c.toBlob(resolve,'image/png'))).arrayBuffer())
+ let tag='w14:paraId="'+(f.slot-1).toString(16).toUpperCase().padStart(8,'0')+'"',at=xml.indexOf(tag),stop=xml.indexOf('</w:p>',at)
+ if(at<0||stop<0)throw Error('未找到模板图位')
+ let dim='cx="5715000" cy="2552700"',id=500+f.slot
+ let drawing='<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent '+dim+'/><wp:docPr id="'+id+'" name="'+f.name+'"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="'+id+'" name="'+f.name+'"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId'+f.id+'"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext '+dim+'/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>'
+ xml=xml.slice(0,stop)+drawing+xml.slice(stop)
+ }
+ body.b=enc.encode(xml)
+ let parts=[],directory=[],offset=0,size=0
+ function header(n,fields){let a=new Uint8Array(n),v=new DataView(a.buffer);for(let [i,x,w] of fields)w===2?v.setUint16(i,x,true):v.setUint32(i,x,true);return a}
+ for(let {name,b} of items){
+ let fn=enc.encode(name),crc=-1
+ for(let x of b){crc^=x;for(let j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}
+ crc=~crc
+ let local=header(30,[[0,0x04034b50],[4,20,2],[6,2048,2],[12,33,2],[14,crc],[18,b.length],[22,b.length],[26,fn.length,2]])
+ let cent=header(46,[[0,0x02014b50],[4,20,2],[42,offset]]);cent.set(local.slice(4),6)
+ parts.push(local,fn,b);directory.push(cent,fn);offset+=30+fn.length+b.length;size+=46+fn.length
+ }
+ return new Blob([...parts,...directory,header(22,[[0,0x06054b50],[8,count,2],[10,count,2],[12,size],[16,offset]])],{type:doc.type})
+}
+
 function aiBox(){
+ let figs=exhibits(),bySection=[3,4,5,7,9]
  let a=d.gpt,stale=a&&signature()!==a.sig
  return '<section style="background:#edf4ff"><h2>GPT 投资研究　·　'+esc(ric)+'</h2><p>从现有快照生成 13 章中文报告，核查现金流、增长质量、估值假设与反证。仅分析已取得的数据，不联网补充公告。</p><button class=primary id=generate '+(thinking?'disabled':'')+'>'+(thinking?'正在分析…':a?'重新生成报告':'生成投资研究报告')+'</button>　<button id=autoAI>'+(autoAI?'关闭自动分析':'开启本次会话自动分析')+'</button><p role=status>'+esc(aiMessage)+'</p><small>自动分析仅在此页面有效。手写内容优先保留，生成稿会填入空白章节。导出前请复核数字和来源。</small></section>'+
- (a?'<div style="padding:20px 0"><h2>研究报告 · '+esc(a.date)+'</h2>'+(stale?'<p style="color:#953b19">数据或估值已变更。请重新生成，旧版内容请勿直接用于决策。</p>':'')+chapterKeys.map((k,i)=>'<h3 style="margin-top:24px">'+(i+1)+'　'+sections[i]+'</h3><p style="white-space:pre-wrap;color:#102956;line-height:1.95">'+esc(a.text[k])+'</p>').join('')+'</div>':'')
+ (a?'<div style="padding:20px 0"><h2>研究报告 · '+esc(a.date)+'</h2>'+(stale?'<p style="color:#953b19">数据或估值已变更。请重新生成，旧版内容请勿直接用于决策。</p>':'')+chapterKeys.map((k,i)=>'<h3 style="margin-top:24px">'+(i+1)+'　'+sections[i]+'</h3><p style="white-space:pre-wrap;color:#102956;line-height:1.95">'+esc(a.text[k])+'</p>'+figs.filter(f=>bySection[[94,108,117,135,156].indexOf(f.slot)]===i).map(figureHtml).join('')).join('')+'</div>':(figs.length?'<h2>报告图表预览</h2>'+figs.map(figureHtml).join(''):'<p>暂无可比较数据。取数后按可用字段自动绘图。</p>'))
 }
 function applyReport(report){
  if(!chapterKeys.every(k=>typeof report?.[k]==='string'&&report[k].trim()))throw Error('报告不完整，原稿已保留。')
@@ -180,9 +252,9 @@ function draw(){
  if(page===2)s='<section><h2>利润与现金流</h2>'+financial()+field('period','报告期、币种与单位','例：2025 年度，人民币万元',true)+'<div class=grid>'+field('np','净利润','',true)+field('ocf','经营现金净流量','',true)+field('capex','现金资本开支','支出填正数',true)+'</div>'+field('cashSource','原始出处与页码','合并现金流量表及附注',true)+'<p id=calc></p></section><section><h2>资金去向核查</h2>'+field(154,'历史财务分析','解释利润与现金流差异，核对营运资本和非经常损益')+field(160,'其他付款、受限资金与流动性','按收款方、用途、关联关系拆分，无法核实的部分列入尽调')+field(146,'项目经济性','合同额 → 履约验收 → 确认收入 → 回款，扣除采购、履约和维护成本')+field(158,'预测依据','拆解销量、价格、毛利率、账期与现金需求')+'</section>'
  if(page===3)s='<section><h2>12 个月股价回报 · 情景试算</h2><p>'+esc(assumptions())+'</p><p>分析师平均目标价（单独列示）　'+esc(snapshotInputs().target??'快照未提供')+'</p><button id="resetVal">恢复快照与示例假设</button><p>适用于盈利企业。每股收益与入场价须同币种。目标价 = EPS × 目标市盈率。回报未计股息、税费。</p>'+field('price','入场价','每股',true)+'<div class=grid>'+['悲观','基准','乐观'].map((x,i)=>'<div><h3>'+x+'</h3>'+field('eps'+i,'FY1 EPS · '+['低值','均值','高值'][i],'',true)+field('pe'+i,'目标 PE','',true)+field('why'+i,'情景依据与来源')+'</div>').join('')+'</div><div id=matrix></div>'+field(168,'关键假设、可比依据与估值日')+field(195,'什么变化会改变结论？')+'</section>'
  if(page===4){
- let merged={...d.f,...derived()}
- s='<section><h2>Investment Committee Memo</h2><p>按原模板 13 节编排。已填写 '+Object.keys(slots).filter(k=>merged[k]?.trim()).length+' / '+Object.keys(slots).length+' 个位置。缺项标记为待核实。示意图改用文字说明，导出后需复核版式和来源。</p>'+field(29,'决策建议与成立条件','继续尽调、暂缓或其他判断，写明关键依据')+'</section>'
- sections.forEach((name,i)=>{s+='<details><summary>'+String(i+1).padStart(2,'0')+'　'+name+'</summary>'+Object.keys(slots).filter(k=>+k>=starts[i]&&+k<starts[i+1]&&k!='29').map(k=>r[k]?'<p>'+esc(slots[k])+'　'+esc(r[k])+'</p>':field(k,slots[k],'',slots[k].length<48)).join('')+'</details>'})
+ let merged={...d.f,...derived()};for(let f of exhibits())merged[f.slot]=f.caption
+ s='<section><h2>Investment Committee Memo</h2><p>按原模板 13 节编排。已填写 '+Object.keys(slots).filter(k=>merged[k]?.trim()).length+' / '+Object.keys(slots).length+' 个位置。缺项标记为待核实。图表按可用数据自动插入 Word。导出前请确认币种及财年。</p>'+field(29,'决策建议与成立条件','继续尽调、暂缓或其他判断，写明关键依据')+'</section>'
+ sections.forEach((name,i)=>{s+='<details><summary>'+String(i+1).padStart(2,'0')+'　'+name+'</summary>'+Object.keys(slots).filter(k=>![94,108,117,135,156].includes(+k)&&+k>=starts[i]&&+k<starts[i+1]&&k!='29').map(k=>r[k]?'<p>'+esc(slots[k])+'　'+esc(r[k])+'</p>':field(k,slots[k],'',slots[k].length<48)).join('')+'</details>'})
  }
  if(page===4)s=aiBox()+s
  if(page===-1)s=homeContent
@@ -191,6 +263,7 @@ function draw(){
  if(page===4)s='<div class=doc><nav><h3>报告目录</h3>'+sections.map((n,i)=>'<button data-part="'+i+'">'+String(i+1).padStart(2,'0')+'　'+n+'</button>').join('')+'</nav><div class=paper><div class=eyebrow>GRACE / INVESTMENT COMMITTEE</div><h2>'+esc(d.f[8]||ric)+' · 投资备忘录</h2>'+s+'</div></div>'
  if(page===0)s='<button class=primary style="margin-bottom:14px" id=generate>生成投资研究报告</button>　<button id=autoAI>'+(autoAI?'关闭自动分析':'开启本次会话自动分析')+'</button>'+s
  $('body').innerHTML=s;recalc()
+ if(page===4){let figs=exhibits();for(let c of document.querySelectorAll('canvas[data-chart]'))plot(c,figs.find(f=>f.slot===+c.dataset.chart))}
  if($('generate'))$('generate').onclick=()=>analyze()
  if($('autoAI'))$('autoAI').onclick=()=>{autoAI=!autoAI&&confirm(consent+' 此标签页后续每次搜索成功后自动发送，刷新即关闭。是否开启？');draw()}
  if($('resetVal'))$('resetVal').onclick=()=>{if(confirm('替换本标的入场价、EPS 和 PE？笔记将保留。')){for(let k of ['price','eps0','eps1','eps2','pe0','pe1','pe2'])delete d.f[k];d.manualVal={};draw();persist()}}
@@ -291,7 +364,12 @@ $('word').onclick=async()=>{
  if(thinking)return info('请等待报告生成完成。')
  if(d.gpt&&signature()!==d.gpt.sig&&!confirm('快照或估值已改变，报告可能过期，仍要导出？'))return
  let payload={...d.f,...derived(),ric,17:'研究草稿 · 待复核'}
- if(key){try{download(await(await request('/memo',payload)).blob(),'IC.docx');return}catch(e){info(e.message+' 已改为导出 JSON。')}}
+ if(key){try{
+ let figs=exhibits()
+ for(let slot of [94,108,117,135,156])payload[slot]=figs.find(f=>f.slot===slot)?.caption||'可比数据不足，未绘图。'
+ let doc=await(await request('/memo',payload)).blob()
+ try{download(await illustrated(doc,figs),'IC.docx');info('Word 已导出，包含 '+figs.length+' 张图表。')}catch(e){info('图表嵌入失败：'+e.message+'。请使用最新 Chrome 重试。')}
+ return}catch(e){info(e.message+' 已改为导出 JSON。')}}
  download(new Blob([JSON.stringify(payload,null,2)]),'memo.json')
 }
 $('word').textContent=key?'导出 Word 草稿':'导出投委会字段 JSON'
